@@ -1,0 +1,153 @@
+#include <Servo.h>
+#include <PID_v1.h>
+
+// -------------------- Pines --------------------
+const int PING_PIN  = 7;   // Pin SIG del PING)))
+const int SERVO_PIN = 9;   // Señal del servo
+
+// -------------------- Objetos --------------------
+Servo beamServo;
+
+// -------------------- Variables PID --------------------
+double Input;      // Distancia actual medida
+double Output;     // Salida PID
+double Setpoint;   // Distancia objetivo
+
+// Ganancias iniciales
+double Kp = 2.5;
+double Ki = 0.10;
+double Kd = 1.0;
+
+// Cambia DIRECT por REVERSE si el servo mueve el riel al lado contrario
+PID controlador(&Input, &Output, &Setpoint, Kp, Ki, Kd, DIRECT);
+
+// -------------------- Ajustes mecánicos --------------------
+const int SERVO_CENTER = 90;   // Posición horizontal aproximada
+const int SERVO_MIN    = 70;   // Límite mínimo seguro
+const int SERVO_MAX    = 110;  // Límite máximo seguro
+
+const double PID_OUT_MIN = -18;
+const double PID_OUT_MAX = 18;
+
+// -------------------- Filtro --------------------
+const int NUM_MUESTRAS = 5;
+
+// -------------------- Serial --------------------
+String entradaSerial = "";
+
+void setup() {
+  Serial.begin(9600);
+
+  beamServo.attach(SERVO_PIN);
+  beamServo.write(SERVO_CENTER);
+
+  Setpoint = 15.0;  // Distancia objetivo inicial en cm
+
+  controlador.SetMode(AUTOMATIC);
+  controlador.SetOutputLimits(PID_OUT_MIN, PID_OUT_MAX);
+  controlador.SetSampleTime(20);
+
+  Serial.println("Sistema iniciado.");
+  Serial.println("Escribe la distancia objetivo en cm y presiona Enter.");
+  Serial.println("Ejemplo: 18");
+}
+
+void loop() {
+  leerSetpointDesdeSerial();
+
+  Input = leerDistanciaFiltrada();
+
+  if (Input > 2 && Input < 80) {
+    controlador.Compute();
+
+    int anguloServo = SERVO_CENTER + (int)Output;
+    anguloServo = constrain(anguloServo, SERVO_MIN, SERVO_MAX);
+
+    beamServo.write(anguloServo);
+
+    Serial.print("SP: ");
+    Serial.print(Setpoint);
+    Serial.print(" cm | Dist: ");
+    Serial.print(Input);
+    Serial.print(" cm | PID: ");
+    Serial.print(Output);
+    Serial.print(" | Servo: ");
+    Serial.println(anguloServo);
+  } else {
+    beamServo.write(SERVO_CENTER);
+    Serial.println("Lectura invalida");
+  }
+
+  delay(20);
+}
+
+// =======================================================
+// Lee valor escrito por el usuario en el monitor serial
+void leerSetpointDesdeSerial() {
+  while (Serial.available() > 0) {
+    char c = Serial.read();
+
+    if (c == '\n' || c == '\r') {
+      if (entradaSerial.length() > 0) {
+        double nuevoSetpoint = entradaSerial.toFloat();
+
+        if (nuevoSetpoint >= 5 && nuevoSetpoint <= 40) {
+          Setpoint = nuevoSetpoint;
+          Serial.print("Nuevo setpoint: ");
+          Serial.print(Setpoint);
+          Serial.println(" cm");
+        } else {
+          Serial.println("Usa un valor entre 5 y 40 cm");
+        }
+
+        entradaSerial = "";
+      }
+    } else {
+      entradaSerial += c;
+    }
+  }
+}
+
+// =======================================================
+// Lectura para sensor Parallax PING))) de un solo pin
+double leerDistanciaCM() {
+  long duracion;
+
+  pinMode(PING_PIN, OUTPUT);
+  digitalWrite(PING_PIN, LOW);
+  delayMicroseconds(2);
+  digitalWrite(PING_PIN, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(PING_PIN, LOW);
+
+  pinMode(PING_PIN, INPUT);
+  duracion = pulseIn(PING_PIN, HIGH, 30000); // timeout 30 ms
+
+  if (duracion == 0) {
+    return -1;
+  }
+
+  // Conversión a cm
+  double distancia = duracion / 29.0 / 2.0;
+  return distancia;
+}
+
+// =======================================================
+// Promedio simple para suavizar ruido
+double leerDistanciaFiltrada() {
+  double suma = 0;
+  int validas = 0;
+
+  for (int i = 0; i < NUM_MUESTRAS; i++) {
+    double d = leerDistanciaCM();
+    if (d > 0) {
+      suma += d;
+      validas++;
+    }
+    delay(3);
+  }
+
+  if (validas == 0) return -1;
+
+  return suma / validas;
+}
